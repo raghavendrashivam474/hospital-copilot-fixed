@@ -1,222 +1,182 @@
-﻿import { Platform } from 'react-native';
+﻿import { supabase } from './supabaseClient';
+import { isOnline, addToQueue } from '../services/syncService';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
-let db = null;
-let SQLite = null;
+// --- CACHE KEY GENERATOR ---
+const getCacheKey = (prefix, uid, role) => {
+  // If Admin, use a global key to see everything. If staff, use a private UID key.
+  return role === 'admin' ? `${prefix}_global` : `${prefix}_${uid}`;
+};
 
-// Only require SQLite on native platforms
-if (Platform.OS !== 'web') {
+const saveToCache = async (key, data) => {
   try {
-    SQLite = require('expo-sqlite');
-    db = SQLite.openDatabase('hospital_copilot.db');
+    const json = JSON.stringify(data);
+    if (Platform.OS === 'web') localStorage.setItem(key, json);
+    else await AsyncStorage.setItem(key, json);
+  } catch (e) { console.warn('Cache Save Fail'); }
+};
+
+const getFromCache = async (key) => {
+  try {
+    const json = Platform.OS === 'web' ? localStorage.getItem(key) : await AsyncStorage.getItem(key);
+    return json ? JSON.parse(json) : [];
+  } catch (e) { return []; }
+};
+
+// --- DEDUPLICATION ---
+const deduplicate = (data) => {
+  const realMrns = new Set(data.filter(p => !String(p.id).startsWith('OFFLINE')).map(p => p.mrn));
+  return data.filter(p => !String(p.id).startsWith('OFFLINE') || !realMrns.has(p.mrn));
+};
+
+// --- PATIENTS ---
+export const addPatient = async (p, uid) => {
+  const payload = { 
+    user_id: uid, mrn: p.mrn, first_name: p.firstName, last_name: p.lastName, 
+    date_of_birth: p.dateOfBirth, gender: p.gender, blood_type: p.bloodType, 
+    phone: p.phone, status: p.status, ward: p.ward, bed_number: p.bedNumber, 
+    allergies: typeof p.allergies === 'string' ? p.allergies : JSON.stringify(p.allergies) 
+  };
+  
+  // Cache key is specific to the person adding the patient
+  const cacheKey = getCacheKey('c_pts', uid, 'doctor'); 
+
+  try {
+    if (!(await isOnline())) throw new Error('Offline');
+    const { data, error } = await supabase.from('patients').insert([payload]).select();
+    if (error) throw error;
+    return data[0].id;
   } catch (e) {
-    console.warn('SQLite not available, using web storage');
+    await addToQueue('ADD_PATIENT', payload);
+    const current = await getFromCache(cacheKey);
+    const temp = { ...payload, id: 'OFFLINE-' + Date.now(), created_at: new Date().toISOString() };
+    await saveToCache(cacheKey, [temp, ...current]);
+    return temp.id;
   }
-}
-
-const webStorage = {
-  patients: [],
-  vitalSigns: [],
-  triageAssessments: [],
-  medicalRecords: [],
 };
 
-if (Platform.OS === 'web') {
-  const stored = localStorage.getItem('hospital_copilot_data');
-  if (stored) {
+export const getAllPatients = async (uid, role = 'doctor') => {
+  const cacheKey = getCacheKey('c_pts', uid, role);
+  try {
+    if (await isOnline()) {
+      let q = supabase.from('patients').select('*');
+      // Boss logic: Only filter by UID if NOT admin
+      if (role !== 'admin') q = q.eq('user_id', uid); 
+      
+      const { data, error } = await q.order('created_at', { ascending: false });
+      
+      if (data && !error) {
+        const local = await getFromCache(cacheKey);
+        const combined = deduplicate([...data, ...local.filter(p => String(p.id).startsWith('OFFLINE'))]);
+        await saveToCache(cacheKey, combined);
+        return combined;
+      }
+    }
+  } catch (e) { console.error(e); }
+  return await getFromCache(cacheKey);
+};
+
+// --- TRIAGE ---
+export const addTriageAssessment = async (t, uid) => {
+  const payload = { user_id: uid, chief_complaint: t.chiefComplaint, triage_level: t.triageLevel, reasoning: t.reasoning, vitals: JSON.stringify(t.vitals), assessed_by: t.assessedBy };
+  const cacheKey = getCacheKey('c_trg', uid, 'doctor');
+  try {
+    if (!(await isOnline())) throw new Error('Offline');
+    await supabase.from('triage_assessments').insert([payload]);
+    return true;
+  } catch (e) {
+    await addToQueue('ADD_TRIAGE', payload);
+    const current = await getFromCache(cacheKey);
+    await saveToCache(cacheKey, [{ ...payload, assessed_at: new Date().toISOString() }, ...current]);
+    return true;
+  }
+};
+
+export const getRecentTriageAssessments = async (uid, role = 'doctor') => {
+  const cacheKey = getCacheKey('c_trg', uid, role);
+  try {
+    if (await isOnline()) {
+      let q = supabase.from('triage_assessments').select('*');
+      if (role !== 'admin') q = q.eq('user_id', uid);
+      const { data, error } = await q.order('assessed_at', { ascending: false }).limit(50);
+      if (data && !error) { await saveToCache(cacheKey, data); return data; }
+    }
+  } catch (e) { console.error(e); }
+  return await getFromCache(cacheKey);
+};
+
+// --- VITALS ---
+export const addVitalSigns = async (v, uid) => {
+  const payload = { patient_id: String(v.patientId), user_id: uid, heart_rate: v.heartRate, bp_systolic: v.bpSystolic, bp_diastolic: v.bpDiastolic, temperature: v.temperature, oxygen_saturation: v.oxygenSaturation, recorded_by: v.recordedBy };
+  const cacheKey = 'c_vit_' + v.patientId; // Shared per patient
+  try {
+    if (!(await isOnline())) throw new Error('Offline');
+    await supabase.from('vital_signs').insert([payload]);
+    return true;
+  } catch (e) {
+    await addToQueue('ADD_VITALS', payload);
+    const current = await getFromCache(cacheKey);
+    await saveToCache(cacheKey, [{ ...payload, recorded_at: new Date().toISOString() }, ...current]);
+    return true;
+  }
+};
+
+export const getPatientVitals = async (pid) => {
+  const cacheKey = 'c_vit_' + pid;
+  try {
+    if (await isOnline()) {
+      const { data, error } = await supabase.from('vital_signs').select('*').eq('patient_id', String(pid)).order('recorded_at', { ascending: false });
+      if (data && !error) { await saveToCache(cacheKey, data); return data; }
+    }
+  } catch (e) { console.error(e); }
+  return await getFromCache(cacheKey);
+};
+
+// --- PRESCRIPTIONS ---
+export const addPrescription = async (p, uid) => {
+  const payload = { patient_id: String(p.patientId), user_id: uid, medicine_name: p.medicineName, dosage: p.dosage, frequency: p.frequency, duration: p.duration, instructions: p.instructions };
+  const cacheKey = 'c_prc_' + p.patientId;
+  try {
+    if (!(await isOnline())) throw new Error('Offline');
+    await supabase.from('prescriptions').insert([payload]);
+    return true;
+  } catch (e) {
+    await addToQueue('ADD_PRESCRIPTION', payload);
+    const current = await getFromCache(cacheKey);
+    await saveToCache(cacheKey, [{ ...payload, prescribed_at: new Date().toISOString() }, ...current]);
+    return true;
+  }
+};
+
+export const getPatientPrescriptions = async (pid) => {
+  const cacheKey = 'c_prc_' + pid;
+  try {
+    if (await isOnline()) {
+      const { data, error } = await supabase.from('prescriptions').select('*').eq('patient_id', String(pid)).order('prescribed_at', { ascending: false });
+      if (data && !error) { await saveToCache(cacheKey, data); return data; }
+    }
+  } catch (e) { console.error(e); }
+  return await getFromCache(cacheKey);
+};
+
+// --- LOOKUPS ---
+export const getPatientById = async (id, uid, role = 'doctor') => {
     try {
-      Object.assign(webStorage, JSON.parse(stored));
-    } catch (e) {
-      console.error('Failed to parse stored data:', e);
-    }
-  }
-}
-
-const saveWebStorage = () => {
-  if (Platform.OS === 'web') {
-    localStorage.setItem('hospital_copilot_data', JSON.stringify(webStorage));
-  }
+        if (await isOnline()) {
+            const { data, error } = await supabase.from('patients').select('*').eq('id', id).single();
+            if (data && !error) return data;
+        }
+        const cacheKey = getCacheKey('c_pts', uid, role);
+        const pts = await getFromCache(cacheKey);
+        return pts.find(p => String(p.id) === String(id)) || null;
+    } catch (e) { return null; }
 };
 
-export const addPatient = (patient) => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      const newPatient = {
-        id: Date.now(),
-        mrn: patient.mrn,
-        first_name: patient.firstName,
-        last_name: patient.lastName,
-        date_of_birth: patient.dateOfBirth,
-        gender: patient.gender,
-        blood_type: patient.bloodType,
-        phone: patient.phone,
-        email: patient.email,
-        allergies: JSON.stringify(patient.allergies || []),
-        status: patient.status || 'outpatient',
-        ward: patient.ward || '',
-        created_at: new Date().toISOString(),
-        synced: 0,
-      };
-      webStorage.patients.push(newPatient);
-      saveWebStorage();
-      resolve(newPatient.id);
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql(
-          `INSERT INTO patients (mrn, first_name, last_name, date_of_birth, gender, blood_type, phone, email, allergies, status, ward) 
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [patient.mrn, patient.firstName, patient.lastName, patient.dateOfBirth, patient.gender, patient.bloodType, patient.phone, patient.email, JSON.stringify(patient.allergies || []), patient.status || 'outpatient', patient.ward || ''],
-          (_, result) => resolve(result.insertId),
-          (_, error) => reject(error)
-        );
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
-};
-
-export const getAllPatients = () => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      resolve([...webStorage.patients].reverse());
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql('SELECT * FROM patients ORDER BY created_at DESC', [], (_, { rows }) => resolve(rows._array), (_, error) => reject(error));
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
-};
-
-export const getPatientById = (id) => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      const patient = webStorage.patients.find(p => p.id === id);
-      resolve(patient);
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql('SELECT * FROM patients WHERE id = ?', [id], (_, { rows }) => resolve(rows._array[0]), (_, error) => reject(error));
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
-};
-
-export const searchPatients = (query) => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      const results = webStorage.patients.filter(p =>
-        p.first_name.toLowerCase().includes(query.toLowerCase()) ||
-        p.last_name.toLowerCase().includes(query.toLowerCase()) ||
+export const searchPatients = async (query, uid, role = 'doctor') => {
+    const pts = await getAllPatients(uid, role);
+    return pts.filter(p => 
+        (p.first_name + ' ' + p.last_name).toLowerCase().includes(query.toLowerCase()) ||
         p.mrn.toLowerCase().includes(query.toLowerCase())
-      );
-      resolve(results);
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql(`SELECT * FROM patients WHERE first_name LIKE ? OR last_name LIKE ? OR mrn LIKE ? ORDER BY created_at DESC`, [`%${query}%`, `%${query}%`, `%${query}%`], (_, { rows }) => resolve(rows._array), (_, error) => reject(error));
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
-};
-
-export const addVitalSigns = (vitals) => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      const newVitals = {
-        id: Date.now(),
-        patient_id: vitals.patientId,
-        heart_rate: vitals.heartRate,
-        bp_systolic: vitals.bpSystolic,
-        bp_diastolic: vitals.bpDiastolic,
-        temperature: vitals.temperature,
-        respiratory_rate: vitals.respiratoryRate,
-        oxygen_saturation: vitals.oxygenSaturation,
-        blood_glucose: vitals.bloodGlucose,
-        pain_level: vitals.painLevel,
-        weight: vitals.weight,
-        notes: vitals.notes || '',
-        recorded_by: vitals.recordedBy || 'User',
-        recorded_at: new Date().toISOString(),
-        synced: 0,
-      };
-      webStorage.vitalSigns.push(newVitals);
-      saveWebStorage();
-      resolve(newVitals.id);
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql(`INSERT INTO vital_signs (patient_id, heart_rate, bp_systolic, bp_diastolic, temperature, respiratory_rate, oxygen_saturation, blood_glucose, pain_level, weight, notes, recorded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [vitals.patientId, vitals.heartRate, vitals.bpSystolic, vitals.bpDiastolic, vitals.temperature, vitals.respiratoryRate, vitals.oxygenSaturation, vitals.bloodGlucose, vitals.painLevel, vitals.weight, vitals.notes || '', vitals.recordedBy || 'User'],
-          (_, result) => resolve(result.insertId),
-          (_, error) => reject(error)
-        );
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
-};
-
-export const getPatientVitals = (patientId) => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      const vitals = webStorage.vitalSigns.filter(v => v.patient_id === patientId).sort((a, b) => new Date(b.recorded_at) - new Date(a.recorded_at));
-      resolve(vitals);
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql('SELECT * FROM vital_signs WHERE patient_id = ? ORDER BY recorded_at DESC', [patientId], (_, { rows }) => resolve(rows._array), (_, error) => reject(error));
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
-};
-
-export const addTriageAssessment = (triage) => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      const newTriage = {
-        id: Date.now(),
-        patient_id: triage.patientId || null,
-        chief_complaint: triage.chiefComplaint,
-        triage_level: triage.triageLevel,
-        reasoning: triage.reasoning,
-        vitals: JSON.stringify(triage.vitals),
-        assessed_by: triage.assessedBy || 'Nurse',
-        assessed_at: new Date().toISOString(),
-        synced: 0,
-      };
-      webStorage.triageAssessments.push(newTriage);
-      saveWebStorage();
-      resolve(newTriage.id);
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql(`INSERT INTO triage_assessments (patient_id, chief_complaint, triage_level, reasoning, vitals, assessed_by) VALUES (?, ?, ?, ?, ?, ?)`,
-          [triage.patientId || null, triage.chiefComplaint, triage.triageLevel, triage.reasoning, JSON.stringify(triage.vitals), triage.assessedBy || 'Nurse'],
-          (_, result) => resolve(result.insertId),
-          (_, error) => reject(error)
-        );
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
-};
-
-export const getRecentTriageAssessments = () => {
-  return new Promise((resolve, reject) => {
-    if (Platform.OS === 'web') {
-      const recent = [...webStorage.triageAssessments].sort((a, b) => new Date(b.assessed_at) - new Date(a.assessed_at)).slice(0, 50);
-      resolve(recent);
-    } else if (db) {
-      db.transaction(tx => {
-        tx.executeSql('SELECT * FROM triage_assessments ORDER BY assessed_at DESC LIMIT 50', [], (_, { rows }) => resolve(rows._array), (_, error) => reject(error));
-      });
-    } else {
-      reject(new Error('No database available'));
-    }
-  });
+    );
 };

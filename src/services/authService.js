@@ -1,181 +1,115 @@
 // src/services/authService.js
+import { supabase } from '../database/supabaseClient';
 import { Platform } from 'react-native';
+import { isOnline } from './syncService'; // Ensure this is imported
 
 const AUTH_STORAGE_KEY = 'hospital_auth_user';
-const USERS_STORAGE_KEY = 'hospital_users';
 
-let db = null;
-if (Platform.OS !== 'web') {
-  try {
-    const SQLite = require('expo-sqlite');
-    db = SQLite.openDatabase('hospital_copilot.db');
-  } catch (e) {
-    console.warn('SQLite not available');
+// --- DEMO ACCOUNTS DATA (For Offline Testing) ---
+const DEMO_USERS = {
+  'admin@hospital.com': { id: 'demo-admin-id', fullName: 'System Admin', role: 'admin', password: 'admin123' },
+  'doctor@hospital.com': { id: 'demo-doctor-id', fullName: 'Dr. Sarah Johnson', role: 'doctor', password: 'doctor123' },
+  'nurse@hospital.com': { id: 'demo-nurse-id', fullName: 'Nurse Alice Brown', role: 'nurse', password: 'nurse123' }
+};
+
+const memoryStorage = {};
+const safeStorage = {
+  getItem: (key) => {
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') return localStorage.getItem(key);
+    return memoryStorage[key] || null;
+  },
+  setItem: (key, value) => {
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+    else memoryStorage[key] = value;
+  },
+  removeItem: (key) => {
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') localStorage.removeItem(key);
+    else delete memoryStorage[key];
   }
-}
-
-// Web implementations
-const webLogin = async (email, password) => {
-  const usersJson = localStorage.getItem(USERS_STORAGE_KEY);
-  if (!usersJson) throw new Error('No users found');
-
-  const users = JSON.parse(usersJson);
-  const user = users.find(u => u.email === email && u.password === password);
-
-  if (!user) {
-    throw new Error('Invalid email or password');
-  }
-
-  // Store current user
-  const authUser = {
-    id: user.id,
-    email: user.email,
-    fullName: user.fullName,
-    role: user.role,
-    specialization: user.specialization,
-    licenseNumber: user.licenseNumber,
-  };
-
-  localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
-  return authUser;
 };
 
-const webSignup = async (userData) => {
-  const usersJson = localStorage.getItem(USERS_STORAGE_KEY);
-  const users = usersJson ? JSON.parse(usersJson) : [];
-
-  // Check if email exists
-  if (users.find(u => u.email === userData.email)) {
-    throw new Error('Email already exists');
-  }
-
-  const newUser = {
-    id: Date.now(),
-    email: userData.email,
-    password: userData.password,
-    fullName: userData.fullName,
-    role: userData.role,
-    specialization: userData.specialization,
-    licenseNumber: userData.licenseNumber,
-    createdAt: new Date().toISOString(),
-  };
-
-  users.push(newUser);
-  localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-
-  const authUser = {
-    id: newUser.id,
-    email: newUser.email,
-    fullName: newUser.fullName,
-    role: newUser.role,
-    specialization: newUser.specialization,
-    licenseNumber: newUser.licenseNumber,
-  };
-
-  localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
-  return authUser;
-};
-
-const webGetCurrentUser = () => {
-  const userJson = localStorage.getItem(AUTH_STORAGE_KEY);
-  return userJson ? JSON.parse(userJson) : null;
-};
-
-const webLogout = () => {
-  localStorage.removeItem(AUTH_STORAGE_KEY);
-};
-
-// SQLite implementations
-const sqliteLogin = (email, password) => {
-  return new Promise((resolve, reject) => {
-    db.transaction(tx => {
-      tx.executeSql(
-        'SELECT * FROM users WHERE email = ? AND password = ?',
-        [email, password],
-        (_, { rows }) => {
-          if (rows.length === 0) {
-            reject(new Error('Invalid email or password'));
-          } else {
-            const user = rows._array[0];
-            const authUser = {
-              id: user.id,
-              email: user.email,
-              fullName: user.full_name,
-              role: user.role,
-              specialization: user.specialization,
-              licenseNumber: user.license_number,
-            };
-            // Store in localStorage for session
-            localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
-            resolve(authUser);
-          }
-        },
-        (_, error) => reject(error)
-      );
-    });
-  });
-};
-
-const sqliteSignup = (userData) => {
-  return new Promise((resolve, reject) => {
-    db.transaction(tx => {
-      tx.executeSql(
-        'INSERT INTO users (email, password, full_name, role, specialization, license_number) VALUES (?, ?, ?, ?, ?, ?)',
-        [
-          userData.email,
-          userData.password,
-          userData.fullName,
-          userData.role,
-          userData.specialization,
-          userData.licenseNumber,
-        ],
-        (_, result) => {
-          const authUser = {
-            id: result.insertId,
-            email: userData.email,
-            fullName: userData.fullName,
-            role: userData.role,
-            specialization: userData.specialization,
-            licenseNumber: userData.licenseNumber,
-          };
-          localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
-          resolve(authUser);
-        },
-        (_, error) => reject(error)
-      );
-    });
-  });
-};
-
-// Exported functions
 export const login = async (email, password) => {
-  if (Platform.OS === 'web') {
-    return await webLogin(email, password);
-  } else if (db) {
-    return await sqliteLogin(email, password);
-  } else {
-    throw new Error('Database not available');
+  const normalizedEmail = email.toLowerCase().trim();
+  const online = await isOnline();
+
+  // --- 🛠️ OFFLINE DEMO BYPASS ---
+  if (!online && DEMO_USERS[normalizedEmail]) {
+    const demo = DEMO_USERS[normalizedEmail];
+    if (password === demo.password) {
+      const authUser = { id: demo.id, email: normalizedEmail, fullName: demo.fullName, role: demo.role };
+      safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
+      console.log("🔌 Offline Login successful via Demo Mode");
+      return authUser;
+    } else {
+      throw new Error("Invalid password for demo account (Offline)");
+    }
+  }
+
+  // --- 🌐 STANDARD CLOUD LOGIN ---
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+    
+    if (error) {
+        // Fallback for demo users if Supabase fails while online
+        if (DEMO_USERS[normalizedEmail] && password === DEMO_USERS[normalizedEmail].password) {
+            const demo = DEMO_USERS[normalizedEmail];
+            const authUser = { id: demo.id, email: normalizedEmail, fullName: demo.fullName, role: demo.role };
+            safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
+            return authUser;
+        }
+        throw error;
+    }
+
+    const authUser = {
+      id: data.user.id,
+      email: data.user.email,
+      fullName: data.user.user_metadata.fullName || 'Staff Member',
+      role: data.user.user_metadata.role || 'doctor',
+    };
+
+    safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
+    return authUser;
+  } catch (e) {
+    if (!online) throw new Error("Network required for non-demo accounts.");
+    throw e;
   }
 };
 
 export const signup = async (userData) => {
-  if (Platform.OS === 'web') {
-    return await webSignup(userData);
-  } else if (db) {
-    return await sqliteSignup(userData);
-  } else {
-    throw new Error('Database not available');
-  }
+  const online = await isOnline();
+  if (!online) throw new Error("Network connection required to create a new account.");
+
+  const { data, error } = await supabase.auth.signUp({
+    email: userData.email,
+    password: userData.password,
+    options: {
+      data: {
+        fullName: userData.fullName,
+        role: userData.role,
+        specialization: userData.specialization,
+      }
+    }
+  });
+
+  if (error) throw error;
+
+  const authUser = {
+    id: data.user.id,
+    email: data.user.email,
+    fullName: userData.fullName,
+    role: userData.role,
+  };
+
+  safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
+  return authUser;
 };
 
 export const getCurrentUser = () => {
-  return webGetCurrentUser(); // Works for both web and native
+  const userJson = safeStorage.getItem(AUTH_STORAGE_KEY);
+  return userJson ? JSON.parse(userJson) : null;
 };
 
-export const logout = () => {
-  webLogout();
-};
-
-export const isAuthenticated = () => {
-  return getCurrentUser() !== null;
+export const logout = async () => {
+  try { await supabase.auth.signOut(); } catch (e) {}
+  safeStorage.removeItem(AUTH_STORAGE_KEY);
 };

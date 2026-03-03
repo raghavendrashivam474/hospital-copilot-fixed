@@ -53,8 +53,8 @@ export const ThemeProvider = ({ children }) => {
   const theme = isDarkMode ? darkTheme : lightTheme;
 
   useEffect(() => {
-    // Load saved preference
-    if (Platform.OS === 'web') {
+    // REQUIRED CHANGE: Added typeof check to prevent ReferenceError on Mobile
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
       const saved = localStorage.getItem('hospital_theme');
       if (saved === 'dark') {
         setIsDarkMode(true);
@@ -65,7 +65,8 @@ export const ThemeProvider = ({ children }) => {
   const toggleTheme = () => {
     const newMode = !isDarkMode;
     setIsDarkMode(newMode);
-    if (Platform.OS === 'web') {
+    // REQUIRED CHANGE: Added typeof check to prevent ReferenceError on Mobile
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
       localStorage.setItem('hospital_theme', newMode ? 'dark' : 'light');
     }
   };

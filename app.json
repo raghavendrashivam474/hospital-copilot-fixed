@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "hospital-copilot-fixed",
-    "slug": "hospital-copilot-fixed",
+    "name": "SwasthyaSathi",
+    "slug": "swasthyasathi",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -16,14 +16,20 @@
       "supportsTablet": true
     },
     "android": {
-      "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
-      },
-      "edgeToEdgeEnabled": true
-    },
+  "package": "com.raghu.swasthyasathi",
+  "versionCode": 1,
+  "adaptiveIcon": {
+    "foregroundImage": "./assets/adaptive-icon.png",
+    "backgroundColor": "#ffffff"
+  }
+},
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "cba8b4d3-4630-4b00-99cd-4f76a54d94c4"
+      }
     }
   }
 }

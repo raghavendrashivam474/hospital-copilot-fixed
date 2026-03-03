@@ -1,5 +1,8 @@
+// src/database/sampleData.js
+
 export const addSampleData = (Platform) => {
-  if (Platform.OS !== 'web') return;
+  // REQUIRED CHANGE: Added typeof check to prevent ReferenceError on Mobile
+  if (Platform.OS !== 'web' || typeof localStorage === 'undefined') return;
   
   const existing = localStorage.getItem('hospital_copilot_data');
   if (existing) return;
