@@ -33,6 +33,7 @@ import TriageScreen from './src/screens/TriageScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import TriageHistoryScreen from './src/screens/TriageHistoryScreen';
 import AddPrescriptionScreen from './src/screens/AddPrescriptionScreen';
+import PrescriptionHistoryScreen from './src/screens/PrescriptionHistoryScreen'; // <--- NEW IMPORT
 
 // Database
 import { initDatabase } from './src/database/schema';
@@ -101,7 +102,6 @@ function AppContent() {
             headerStyle: { backgroundColor: theme.colors.headerBg },
             headerTintColor: theme.colors.headerText,
             headerTitleAlign: 'left',
-            // --- RECTIFIED: No spaces between tags to prevent Android crash ---
             headerTitle: () => (
               <View style={{ justifyContent: 'center' }}><Text style={{ color: theme.colors.headerText, fontWeight: 'bold', fontSize: 15, lineHeight: 16 }}>Swasthya</Text><Text style={{ color: theme.colors.headerText, fontWeight: 'bold', fontSize: 15, lineHeight: 16 }}>Sathi</Text></View>
             ),
@@ -123,7 +123,6 @@ function AppContent() {
                 name="Dashboard"
                 options={{ 
                   headerRight: () => (
-                    // --- RECTIFIED: No spaces between tags ---
                     <View style={styles.headerRightContainer}><IconButton icon={isDarkMode ? 'weather-sunny' : 'weather-night'} iconColor={theme.colors.headerText} size={20} onPress={toggleTheme} /><View style={styles.userInfo}><Text style={[styles.userNameText, { color: theme.colors.headerText }]}>{currentUser.fullName}</Text><Text style={[styles.userRoleText, { color: 'rgba(255,255,255,0.7)' }]}>{currentUser.role.toUpperCase()}</Text></View><IconButton icon="logout" iconColor={theme.colors.headerText} size={20} onPress={handleLogout} /></View>
                   ),
                 }}
@@ -140,6 +139,7 @@ function AppContent() {
               <Stack.Screen name="AIAssistant" component={AIAssistantScreen} options={{ title: '🤖 AI Assistant' }} />
               <Stack.Screen name="Triage" component={TriageScreen} options={{ title: '🚨 Triage Assessment' }} />
               <Stack.Screen name="AddPrescription" component={AddPrescriptionScreen} options={{ title: 'Add Prescription' }} />
+              <Stack.Screen name="PrescriptionHistory" component={PrescriptionHistoryScreen} options={{ title: 'Prescription History' }} />
               <Stack.Screen name="Settings" options={{ title: '⚙️ Settings' }}>
                 {(props) => <SettingsScreen {...props} currentUser={currentUser} />}
               </Stack.Screen>
@@ -179,10 +179,10 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   userNameText: {
-    fontSize: 11, // Reduced to fit on mobile
+    fontSize: 11,
     fontWeight: 'bold',
   },
   userRoleText: {
-    fontSize: 9, // Reduced to fit on mobile
+    fontSize: 9,
   },
 });
