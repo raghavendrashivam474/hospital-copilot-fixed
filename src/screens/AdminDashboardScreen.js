@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Platform, ScrollView, RefreshControl } from 'react-native';
-import { Card, Title, List, Divider, ProgressBar, ActivityIndicator } from 'react-native-paper';
+import { Card, Title, List, Divider, ProgressBar, ActivityIndicator, IconButton } from 'react-native-paper';
 import { getAllPatients, getRecentTriageAssessments } from '../database/db';
 import { getCurrentUser } from '../services/authService';
 import { useTheme } from '../context/ThemeContext';
@@ -17,25 +17,27 @@ export default function AdminDashboardScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // --- FIX: Add Focus Listener for Real-time Refresh ---
+  // --- RECTIFIED: Focus Listener for Real-time Refresh ---
   useEffect(() => {
     loadAdminStats(); // Initial load
 
     const unsubscribe = navigation.addListener('focus', () => {
-      loadAdminStats(); // Refresh when user views screen
+      loadAdminStats(); // Reload when screen comes into focus
     });
 
     return unsubscribe;
   }, [navigation]);
 
   const loadAdminStats = async () => {
+    if (!currentUser || !currentUser.hospitalId) return;
+
     try {
-      // Pass both ID and Role ('admin') to see full hospital data
-      const patients = await getAllPatients(currentUser.id, currentUser.role);
-      const triage = await getRecentTriageAssessments(currentUser.id, currentUser.role);
+      // --- RECTIFIED: Pass id, role, AND hospitalId ---
+      const patients = await getAllPatients(currentUser.id, currentUser.role, currentUser.hospitalId);
+      const triage = await getRecentTriageAssessments(currentUser.id, currentUser.role, currentUser.hospitalId);
       
-      const admitted = patients.filter(p => p.status === 'admitted' || p.status === 'icu').length;
-      const emergency = triage.filter(t => t.triage_level <= 2).length;
+      const admittedCount = patients.filter(p => p.status === 'admitted' || p.status === 'icu').length;
+      const emergencyCount = triage.filter(t => t.triage_level <= 2).length;
 
       // Group triage by staff member for activity list
       const activityMap = triage.reduce((acc, curr) => {
@@ -51,12 +53,12 @@ export default function AdminDashboardScreen({ navigation }) {
 
       setStats({
         totalPatients: patients.length,
-        emergencyRate: triage.length > 0 ? (emergency / triage.length) : 0,
-        occupancy: admitted / 50, // Assuming 50 bed capacity
+        emergencyRate: triage.length > 0 ? (emergencyCount / triage.length) : 0,
+        occupancy: admittedCount / 50, // Assuming 50 bed capacity
         staffActivity: staffActivity.sort((a, b) => b.count - a.count)
       });
     } catch (e) {
-      console.error("Admin Load Error:", e);
+      console.error("Admin Dashboard Load Error:", e);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -68,7 +70,7 @@ export default function AdminDashboardScreen({ navigation }) {
     loadAdminStats();
   };
 
-  if (loading) {
+  if (loading || !currentUser) {
     return (
       <View style={[styles.loadingContainer, { backgroundColor: theme.colors.background }]}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -76,31 +78,33 @@ export default function AdminDashboardScreen({ navigation }) {
     );
   }
 
-  const content = (
+  const renderContent = (
     <View style={styles.content}>
       {/* 1. Header */}
       <View style={styles.headerSection}>
         <Text style={[styles.mainTitle, { color: theme.colors.text }]}>Hospital Analytics</Text>
-        <Text style={{ color: theme.colors.textSecondary }}>Live Cloud Sync: {new Date().toLocaleDateString()}</Text>
+        <Text style={{ color: theme.colors.textSecondary }}>Facility: {currentUser.hospitalId}</Text>
       </View>
 
       {/* 2. Key Metrics Row */}
       <View style={styles.statsRow}>
         <Card style={[styles.statCard, { backgroundColor: theme.colors.card }]}>
           <Card.Content>
+            <IconButton icon="account-group" iconColor={theme.colors.primary} size={24} style={{margin:0}} />
             <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>TOTAL CENSUS</Text>
-            <Text style={[styles.statValue, { color: theme.colors.primary }]}>{stats.totalPatients}</Text>
+            <Text style={[styles.statValue, { color: theme.colors.text }]}>{stats.totalPatients}</Text>
           </Card.Content>
         </Card>
         <Card style={[styles.statCard, { backgroundColor: theme.colors.card }]}>
           <Card.Content>
+            <IconButton icon="alert-decagram" iconColor="#ef4444" size={24} style={{margin:0}} />
             <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>EMERGENCY %</Text>
             <Text style={[styles.statValue, { color: '#ef4444' }]}>{(stats.emergencyRate * 100).toFixed(0)}%</Text>
           </Card.Content>
         </Card>
       </View>
 
-      {/* 3. Bed Occupancy Chart */}
+      {/* 3. Bed Occupancy */}
       <Card style={[styles.chartCard, { backgroundColor: theme.colors.card }]}>
         <Card.Content>
           <Title style={{ color: theme.colors.text, fontSize: 16 }}>Bed Occupancy</Title>
@@ -113,42 +117,45 @@ export default function AdminDashboardScreen({ navigation }) {
             style={styles.progressBar} 
           />
           <View style={styles.legend}>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>Empty</Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>50 Capacity</Text>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>Empty</Text>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>50 Capacity</Text>
           </View>
         </Card.Content>
       </Card>
 
-      {/* 4. Staff Performance */}
+      {/* 4. Staff Activity */}
       <Card style={[styles.mainCard, { backgroundColor: theme.colors.card }]}>
         <List.Section>
-          <List.Subheader style={{ color: theme.colors.primary }}>Staff Activity (Global)</List.Subheader>
+          <List.Subheader style={{ color: theme.colors.primary, fontWeight: 'bold' }}>Staff Activity (Global)</List.Subheader>
           {stats.staffActivity.length === 0 ? (
-            <Text style={styles.emptyText}>No staff activity recorded yet.</Text>
+            <Text style={[styles.emptyText, {color: theme.colors.textSecondary}]}>No data found for this facility.</Text>
           ) : (
             stats.staffActivity.map((staff, i) => (
               <View key={i}>
                 <List.Item
                   title={staff.name}
-                  titleStyle={{ color: theme.colors.text }}
-                  description={`${staff.count} Triage Assessments Total`}
+                  titleStyle={{ color: theme.colors.text, fontWeight: 'bold' }}
+                  description={`${staff.count} Triage Assessments recorded`}
                   descriptionStyle={{ color: theme.colors.textSecondary }}
-                  left={props => <List.Icon {...props} icon="account-badge" color={theme.colors.primary} />}
+                  left={props => <List.Icon {...props} icon="account-circle" color={theme.colors.primary} />}
                 />
-                {i < stats.staffActivity.length - 1 && <Divider />}
+                {i < stats.staffActivity.length - 1 && <Divider style={{backgroundColor: theme.colors.border}} />}
               </View>
             ))
           )}
         </List.Section>
       </Card>
 
-      {/* 5. Strategy Insight */}
+      {/* 5. Insight Card */}
       <Card style={[styles.insightCard, { backgroundColor: theme.mode === 'dark' ? '#1e3a5f' : '#eff6ff' }]}>
         <Card.Content>
-          <Text style={{ fontWeight: 'bold', color: theme.colors.primary, marginBottom: 4 }}>💡 Admin Insight</Text>
+          <View style={{flexDirection: 'row', alignItems: 'center', marginBottom: 4}}>
+            <IconButton icon="lightbulb-on" iconColor={theme.colors.primary} size={18} style={{margin:0, marginRight: 4}} />
+            <Text style={{ fontWeight: 'bold', color: theme.colors.primary }}>Operational Insight</Text>
+          </View>
           <Text style={{ color: theme.colors.text, fontSize: 13 }}>
-            Based on the current census of {stats.totalPatients} patients, the facility is operating at {(stats.occupancy * 100).toFixed(0)}% capacity. 
-            {stats.emergencyRate > 0.3 ? " High emergency volume detected—prioritize ER triage." : " Volume is stable."}
+            Current census is {stats.totalPatients}. 
+            {stats.emergencyRate > 0.4 ? " Critical emergency load detected. Shift staff to ER." : " Facility is running at stable levels."}
           </Text>
         </Card.Content>
       </Card>
@@ -159,14 +166,16 @@ export default function AdminDashboardScreen({ navigation }) {
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       {Platform.OS === 'web' ? (
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          {content}
+          {renderContent}
           <View style={{ height: 100 }} />
         </div>
       ) : (
         <ScrollView 
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+          contentContainerStyle={{ flexGrow: 1 }}
         >
-          {content}
+          {renderContent}
+          <View style={{ height: 100 }} />
         </ScrollView>
       )}
     </View>
@@ -180,13 +189,13 @@ const styles = StyleSheet.create({
   headerSection: { padding: 12, marginBottom: 8 },
   mainTitle: { fontSize: 24, fontWeight: 'bold' },
   statsRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
-  statCard: { flex: 1, borderRadius: 12 },
+  statCard: { flex: 1, borderRadius: 12, elevation: 2 },
   statLabel: { fontSize: 10, fontWeight: 'bold', letterSpacing: 1 },
   statValue: { fontSize: 28, fontWeight: 'bold', marginTop: 4 },
-  chartCard: { marginBottom: 12, borderRadius: 12 },
+  chartCard: { marginBottom: 12, borderRadius: 12, elevation: 2 },
   progressBar: { height: 12, borderRadius: 6 },
   legend: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
-  mainCard: { borderRadius: 12, marginBottom: 12 },
+  mainCard: { borderRadius: 12, marginBottom: 12, elevation: 2 },
   insightCard: { borderRadius: 12, borderLeftWidth: 4, borderLeftColor: '#2563eb' },
-  emptyText: { padding: 20, textAlign: 'center', opacity: 0.5 },
+  emptyText: { padding: 20, textAlign: 'center' },
 });

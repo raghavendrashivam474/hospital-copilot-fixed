@@ -56,7 +56,17 @@ export const processQueue = async () => {
     try {
       const { actionType, payload } = item;
       
-      // Data Cleaning
+      // --- FIX: DISCARD DEMO DATA ---
+      // Demo user IDs (e.g., 'demo-admin-id') do not exist in the Cloud Auth table.
+      // We must discard them to avoid Foreign Key constraint errors.
+      if (payload.user_id && String(payload.user_id).startsWith('demo-')) {
+        console.log(`🗑️ Discarding demo data from sync queue: ${actionType}`);
+        queue.shift();
+        await saveQueue(queue);
+        continue; // Move to the next item
+      }
+
+      // Data Cleaning for Cloud
       if (payload.vitals && typeof payload.vitals !== 'string') payload.vitals = JSON.stringify(payload.vitals);
       if (payload.allergies && typeof payload.allergies !== 'string') payload.allergies = JSON.stringify(payload.allergies);
 
@@ -66,21 +76,25 @@ export const processQueue = async () => {
         // ERROR 23505 = Unique Violation (Already in Cloud)
         if (error.code === '23505') {
           console.log(`✅ ${actionType} already exists in Cloud. Removing from local queue.`);
-        } else {
-          // It's a real error (like 400 bad request), skip for now to avoid infinite loop
+        } 
+        // ERROR 23503 = Foreign Key Violation (User doesn't exist in cloud)
+        else if (error.code === '23503') {
+          console.log(`🗑️ Invalid User/Hospital reference. Discarding: ${actionType}`);
+        }
+        else {
           console.error(`❌ Permanent Error for ${actionType}:`, error.message);
         }
       } else {
         console.log(`✅ Successfully Synced: ${actionType}`);
       }
 
-      // REMOVE ITEM FROM QUEUE IMMEDIATELY after attempt (Success OR Duplicate)
+      // REMOVE ITEM FROM QUEUE IMMEDIATELY after attempt (Success, Duplicate, or Invalid Reference)
       queue.shift();
       await saveQueue(queue);
 
     } catch (e) {
       console.error(`📡 Network connection lost during sync. Pausing...`);
-      break; // Stop loop if network actually fails during the middle of the batch
+      break; 
     }
   }
 

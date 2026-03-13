@@ -1,15 +1,14 @@
-// src/services/authService.js
 import { supabase } from '../database/supabaseClient';
 import { Platform } from 'react-native';
-import { isOnline } from './syncService'; // Ensure this is imported
+import { isOnline } from './syncService';
 
 const AUTH_STORAGE_KEY = 'hospital_auth_user';
 
-// --- DEMO ACCOUNTS DATA (For Offline Testing) ---
+// --- DEMO ACCOUNTS (Kept for offline testing, updated with default Hospital ID) ---
 const DEMO_USERS = {
-  'admin@hospital.com': { id: 'demo-admin-id', fullName: 'System Admin', role: 'admin', password: 'admin123' },
-  'doctor@hospital.com': { id: 'demo-doctor-id', fullName: 'Dr. Sarah Johnson', role: 'doctor', password: 'doctor123' },
-  'nurse@hospital.com': { id: 'demo-nurse-id', fullName: 'Nurse Alice Brown', role: 'nurse', password: 'nurse123' }
+  'admin@hospital.com': { id: 'demo-admin', fullName: 'System Admin', role: 'admin', hospitalId: 'HOSP-001', password: 'admin123' },
+  'doctor@hospital.com': { id: 'demo-doc', fullName: 'Dr. Sarah Johnson', role: 'doctor', hospitalId: 'HOSP-001', password: 'doctor123' },
+  'nurse@hospital.com': { id: 'demo-nurse', fullName: 'Nurse Alice Brown', role: 'nurse', hospitalId: 'HOSP-001', password: 'nurse123' }
 };
 
 const memoryStorage = {};
@@ -32,52 +31,34 @@ export const login = async (email, password) => {
   const normalizedEmail = email.toLowerCase().trim();
   const online = await isOnline();
 
-  // --- 🛠️ OFFLINE DEMO BYPASS ---
+  // 1. Offline Demo Bypass (Preserved)
   if (!online && DEMO_USERS[normalizedEmail]) {
-    const demo = DEMO_USERS[normalizedEmail];
-    if (password === demo.password) {
-      const authUser = { id: demo.id, email: normalizedEmail, fullName: demo.fullName, role: demo.role };
-      safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
-      console.log("🔌 Offline Login successful via Demo Mode");
-      return authUser;
-    } else {
-      throw new Error("Invalid password for demo account (Offline)");
+    if (password === DEMO_USERS[normalizedEmail].password) {
+      const demo = DEMO_USERS[normalizedEmail];
+      safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(demo));
+      return demo;
     }
   }
 
-  // --- 🌐 STANDARD CLOUD LOGIN ---
-  try {
-    const { data, error } = await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
-    
-    if (error) {
-        // Fallback for demo users if Supabase fails while online
-        if (DEMO_USERS[normalizedEmail] && password === DEMO_USERS[normalizedEmail].password) {
-            const demo = DEMO_USERS[normalizedEmail];
-            const authUser = { id: demo.id, email: normalizedEmail, fullName: demo.fullName, role: demo.role };
-            safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
-            return authUser;
-        }
-        throw error;
-    }
+  // 2. Real Cloud Login (Added hospitalId retrieval)
+  const { data, error } = await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+  if (error) throw error;
 
-    const authUser = {
-      id: data.user.id,
-      email: data.user.email,
-      fullName: data.user.user_metadata.fullName || 'Staff Member',
-      role: data.user.user_metadata.role || 'doctor',
-    };
+  const authUser = {
+    id: data.user.id,
+    email: data.user.email,
+    fullName: data.user.user_metadata.fullName || 'Staff',
+    role: data.user.user_metadata.role || 'doctor',
+    hospitalId: data.user.user_metadata.hospitalId, // <--- Privacy Key
+  };
 
-    safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
-    return authUser;
-  } catch (e) {
-    if (!online) throw new Error("Network required for non-demo accounts.");
-    throw e;
-  }
+  safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));
+  return authUser;
 };
 
 export const signup = async (userData) => {
   const online = await isOnline();
-  if (!online) throw new Error("Network connection required to create a new account.");
+  if (!online) throw new Error("Connection required for signup.");
 
   const { data, error } = await supabase.auth.signUp({
     email: userData.email,
@@ -86,6 +67,7 @@ export const signup = async (userData) => {
       data: {
         fullName: userData.fullName,
         role: userData.role,
+        hospitalId: userData.hospitalId.toUpperCase(), // <--- Tagging Hospital
         specialization: userData.specialization,
       }
     }
@@ -98,6 +80,7 @@ export const signup = async (userData) => {
     email: data.user.email,
     fullName: userData.fullName,
     role: userData.role,
+    hospitalId: userData.hospitalId.toUpperCase(),
   };
 
   safeStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authUser));

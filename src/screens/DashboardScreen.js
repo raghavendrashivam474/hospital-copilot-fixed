@@ -22,21 +22,24 @@ export default function DashboardScreen({ navigation, currentUser }) {
   useEffect(() => {
     const setup = async () => {
       try {
+        addSampleData(Platform);
         await initDatabase();
-        await loadDashboardData();
+        if (currentUser) {
+          await loadDashboardData();
+        }
       } catch (e) {
         console.error("Setup error:", e);
       }
     };
     setup();
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     const unsubscribe = navigation.addListener('focus', () => {
-      loadDashboardData();
+      if (currentUser) loadDashboardData();
     });
     return unsubscribe;
-  }, [navigation]);
+  }, [navigation, currentUser]);
 
   useEffect(() => {
     if (!loading) {
@@ -48,9 +51,12 @@ export default function DashboardScreen({ navigation, currentUser }) {
   }, [loading]);
 
   const loadDashboardData = async () => {
+    if (!currentUser || !currentUser.hospitalId) return;
+
     try {
-      const patients = await getAllPatients(currentUser.id, currentUser.role);
-      const triageData = await getRecentTriageAssessments(currentUser.id, currentUser.role);
+      const hid = currentUser.hospitalId;
+      const patients = await getAllPatients(currentUser.id, currentUser.role, hid);
+      const triageData = await getRecentTriageAssessments(currentUser.id, currentUser.role, hid);
       
       setStats({
         totalPatients: patients.length,
@@ -58,7 +64,6 @@ export default function DashboardScreen({ navigation, currentUser }) {
         icu: patients.filter(p => p.status === 'icu').length,
         emergency: patients.filter(p => p.status === 'emergency').length,
       });
-      
       setRecentTriage(triageData.slice(0, 2)); 
     } catch (error) {
       console.error('Failed to load dashboard:', error);
@@ -73,41 +78,39 @@ export default function DashboardScreen({ navigation, currentUser }) {
     setRefreshing(false);
   };
 
-  const getActionForLevel = (level) => {
-    const lvl = parseInt(level, 10);
-    const actions = { 
-      1: 'Immediate resuscitation — activate code team', 
-      2: 'Immediate physician assessment required', 
-      3: 'Physician assessment within 30 minutes', 
-      4: 'Assessment within 1-2 hours', 
-      5: 'Standard queue — may wait or redirect' 
-    };
+  const getActionForLevel = (l) => {
+    const lvl = parseInt(l, 10);
+    const actions = { 1: 'Immediate resuscitation', 2: 'Immediate assessment', 3: 'Assessment < 30 min', 4: 'Assessment < 1-2 hrs', 5: 'Standard queue' };
     return actions[lvl] || 'Standard assessment';
   };
 
-  const parseVitals = (vitalsData) => {
-    if (!vitalsData) return {};
-    if (typeof vitalsData === 'object') return vitalsData;
-    try { return JSON.parse(vitalsData); } catch (e) { return {}; }
+  const parseVitals = (v) => {
+    if (!v) return {};
+    if (typeof v === 'object') return v;
+    try { return JSON.parse(v); } catch (e) { return {}; }
   };
 
   const shareToWhatsApp = (items) => {
     if (!items || items.length === 0) return;
-    let message = `*🏥 SwasthyaSathi - TRIAGE REPORT*\n_Records: ${items.length}_\n\n`;
+    let msg = `*🏥 SwasthyaSathi - TRIAGE REPORT*\n_Facility: ${currentUser?.hospitalId || 'N/A'}_\n\n`;
     items.forEach((item, idx) => {
-      const vitalsObj = parseVitals(item.vitals);
-      message += `*Record #${idx + 1}*\n*Level:* L${item.triage_level}\n*Date:* ${new Date(item.assessed_at).toLocaleDateString()}\n*Complaint:* ${item.chief_complaint}\n--------------------------\n`;
+      const v = parseVitals(item.vitals);
+      msg += `*Record #${idx + 1} L${item.triage_level}* | ${item.chief_complaint}\nBy: ${item.assessed_by}\n--------------------------\n`;
     });
-    message += `_Shared by: ${currentUser.fullName}_`;
-    const url = `https://wa.me/?text=${encodeURIComponent(message)}`;
-    Linking.openURL(url).catch(() => alert("WhatsApp not found"));
+    Linking.openURL(`https://wa.me/?text=${encodeURIComponent(msg)}`).catch(() => alert("WhatsApp not found"));
   };
 
   const toggleSelect = (index) => {
     setSelectedIds(prev => prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]);
   };
 
-  if (loading) return <View style={[styles.container, { backgroundColor: theme.colors.background }]}><DashboardSkeleton /></View>;
+  if (loading || !currentUser) {
+    return (
+      <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+        <DashboardSkeleton />
+      </View>
+    );
+  }
 
   const StatCard = ({ title, value, color, icon, delay }) => {
     const scaleAnim = useRef(new Animated.Value(0.8)).current;
@@ -116,7 +119,7 @@ export default function DashboardScreen({ navigation, currentUser }) {
       <Animated.View style={{ transform: [{ scale: scaleAnim }], width: '47%' }}>
         <Card style={[styles.statCard, { backgroundColor: theme.colors.card, borderLeftColor: color }]}>
           <Card.Content>
-            <Text style={styles.statIcon}>{icon}</Text>
+            <IconButton icon={icon} iconColor={color} size={24} style={{ margin: 0, padding: 0 }} />
             <Text style={[styles.statValue, { color: theme.colors.text }]}>{value}</Text>
             <Text style={[styles.statTitle, { color: theme.colors.textSecondary }]}>{title}</Text>
           </Card.Content>
@@ -134,43 +137,41 @@ export default function DashboardScreen({ navigation, currentUser }) {
           style={[styles.actionButton, { backgroundColor: theme.mode === 'dark' ? '#1e3a5f' : '#eff6ff' }]} 
           onPress={onPress} activeOpacity={0.7}
         >
-          <Text style={styles.actionIcon}>{icon}</Text>
+          <IconButton icon={icon} iconColor={theme.colors.primary} size={24} />
           <Text style={[styles.actionLabel, { color: theme.colors.primary }]}>{label}</Text>
         </TouchableOpacity>
       </Animated.View>
     );
   };
 
-  const content = (
+  const dashboardContent = (
     <View style={styles.content}>
       <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
         <Card style={[styles.welcomeCard, { backgroundColor: theme.colors.primary }]}>
           <Card.Content>
-            <Text style={styles.welcomeText}>👋 Welcome back,</Text>
-            <Text style={styles.welcomeName}>{currentUser?.fullName || 'User'}</Text>
-            <Text style={styles.welcomeRole}>{currentUser?.role?.toUpperCase()} • {currentUser?.specialization || 'Hospital Copilot'}</Text>
+            <Text style={styles.welcomeText}>🏢 {currentUser.hospitalId}</Text>
+            <Text style={styles.welcomeName}>{currentUser.fullName}</Text>
+            <Text style={styles.welcomeRole}>{currentUser.role.toUpperCase()}</Text>
           </Card.Content>
         </Card>
       </Animated.View>
 
       <View style={styles.statsGrid}>
-        <StatCard title="Total Patients" value={stats.totalPatients} color="#3b82f6" icon="👥" delay={100} />
-        <StatCard title="Admitted" value={stats.admitted} color="#8b5cf6" icon="🏥" delay={200} />
-        <StatCard title="ICU" value={stats.icu} color="#ef4444" icon="❤️" delay={300} />
-        <StatCard title="Emergency" value={stats.emergency} color="#f59e0b" icon="🚨" delay={400} />
+        <StatCard title="Total Census" value={stats.totalPatients} color="#3b82f6" icon="account-group" delay={100} />
+        <StatCard title="Admitted" value={stats.admitted} color="#8b5cf6" icon="hospital-building" delay={200} />
       </View>
 
       <Card style={[styles.card, { backgroundColor: theme.colors.card }]}>
         <Card.Content>
           <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Quick Actions</Text>
           <View style={styles.actionGrid}>
-            <ActionButton label="Patients" icon="📋" onPress={() => navigation.navigate('Patients')} delay={100} />
+            <ActionButton label="Patients" icon="clipboard-text" onPress={() => navigation.navigate('Patients')} delay={100} />
             <ActionButton label="AI (Beta)" icon="robot" onPress={() => navigation.navigate('AIAssistant')} delay={200} />
-            <ActionButton label="Triage" icon="🚑" onPress={() => navigation.navigate('Triage')} delay={300} />
+            <ActionButton label="Triage" icon="ambulance" onPress={() => navigation.navigate('Triage')} delay={300} />
             {currentUser.role === 'admin' ? (
                 <ActionButton label="Admin" icon="chart-bar" onPress={() => navigation.navigate('AdminDashboard')} delay={400} />
             ) : (
-                <ActionButton label="Settings" icon="⚙️" onPress={() => navigation.navigate('Settings')} delay={400} />
+                <ActionButton label="Settings" icon="cog" onPress={() => navigation.navigate('Settings')} delay={400} />
             )}
           </View>
         </Card.Content>
@@ -181,13 +182,12 @@ export default function DashboardScreen({ navigation, currentUser }) {
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: theme.colors.text, marginBottom: 0 }]}>Recent Triage</Text>
             {selectedIds.length > 0 ? (
-                <Button mode="contained" compact buttonColor="#25D366" textColor="white" onPress={() => shareToWhatsApp(recentTriage.filter((_, idx) => selectedIds.includes(idx)))}>Share Selected ({selectedIds.length})</Button>
+                <Button mode="contained" compact buttonColor="#25D366" textColor="white" onPress={() => shareToWhatsApp(recentTriage.filter((_, idx) => selectedIds.includes(idx)))}>Share ({selectedIds.length})</Button>
             ) : (
-                <Button mode="text" compact textColor={theme.colors.primary} onPress={() => navigation.navigate('TriageHistory')}>View History</Button>
+                <Button mode="text" compact textColor={theme.colors.primary} onPress={() => navigation.navigate('TriageHistory')}>History</Button>
             )}
           </View>
           <View style={{ height: 10 }} />
-          
           {recentTriage.length === 0 ? (
             <Text style={[styles.emptyText, { color: theme.colors.textMuted }]}>No recent assessments</Text>
           ) : (
@@ -198,11 +198,14 @@ export default function DashboardScreen({ navigation, currentUser }) {
                   <Checkbox.Android status={isSelected ? 'checked' : 'unchecked'} onPress={() => toggleSelect(index)} color={theme.colors.primary} />
                   <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.7} onPress={() => setSelectedItem(item)}>
                     <View style={[styles.triageItem, { backgroundColor: theme.mode === 'dark' ? '#374151' : '#f9fafb' }, isSelected && { borderColor: theme.colors.primary, borderWidth: 1 }]}>
-                      <View style={[styles.triageBadge, { backgroundColor: getTriageColor(item.triage_level) }]}><Text style={styles.triageBadgeText}>L{item.triage_level}</Text></View>
+                      <View style={[styles.triageBadge, { backgroundColor: { 1: '#dc2626', 2: '#f97316', 3: '#eab308', 4: '#22c55e', 5: '#3b82f6' }[item.triage_level] }]}>
+                        <Text style={styles.triageBadgeText}>L{item.triage_level}</Text>
+                      </View>
                       <View style={styles.triageInfo}>
                         <Text style={[styles.triageComplaint, { color: theme.colors.text }]} numberOfLines={1}>{item.chief_complaint}</Text>
-                        <Text style={[styles.triageTime, { color: theme.colors.textMuted }]}>{new Date(item.assessed_at).toLocaleString()}</Text>
+                        <Text style={[styles.triageTime, { color: theme.colors.textMuted }]}>{new Date(item.assessed_at).toLocaleDateString()}</Text>
                       </View>
+                      <Text style={{ fontSize: 10, color: theme.colors.primary, opacity: 0.7 }}>Details</Text>
                     </View>
                   </TouchableOpacity>
                   <IconButton icon="whatsapp" iconColor="#25D366" size={20} onPress={() => shareToWhatsApp([item])} />
@@ -222,18 +225,16 @@ export default function DashboardScreen({ navigation, currentUser }) {
         <Modal visible={!!selectedItem} onDismiss={() => setSelectedItem(null)} contentContainerStyle={[styles.modalContainer, { backgroundColor: theme.colors.surface }]}>
           {selectedItem && (
             <ScrollView contentContainerStyle={styles.modalScroll}>
-                <ModalContent selectedItem={selectedItem} theme={theme} getTriageColor={getTriageColor} getActionForLevel={getActionForLevel} parseVitals={parseVitals} setSelectedItem={setSelectedItem} />
+                <ModalContent selectedItem={selectedItem} theme={theme} getTriageColor={(l) => ({ 1: '#dc2626', 2: '#f97316', 3: '#eab308', 4: '#22c55e', 5: '#3b82f6' }[l])} getActionForLevel={getActionForLevel} parseVitals={parseVitals} setSelectedItem={setSelectedItem} />
             </ScrollView>
           )}
         </Modal>
       </Portal>
 
       {Platform.OS === 'web' ? (
-        <View style={{ flex: 1 }}>
-          <ScrollView showsVerticalScrollIndicator={true} contentContainerStyle={{ flexGrow: 1 }}>{content}</ScrollView>
-        </View>
+        <View style={{ flex: 1 }}><ScrollView showsVerticalScrollIndicator={true} contentContainerStyle={{ flexGrow: 1 }}>{dashboardContent}</ScrollView></View>
       ) : (
-        <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />} contentContainerStyle={{ flexGrow: 1 }}>{content}</ScrollView>
+        <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />} contentContainerStyle={{ flexGrow: 1 }}>{dashboardContent}</ScrollView>
       )}
     </View>
   );
@@ -273,46 +274,43 @@ const ModalContent = ({ selectedItem, theme, getTriageColor, getActionForLevel, 
   );
 };
 
-const getTriageColor = (level) => { const colors = { 1: '#dc2626', 2: '#f97316', 3: '#eab308', 4: '#22c55e', 5: '#3b82f6' }; return colors[level] || '#6b7280'; };
-
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { padding: 12 },
   welcomeCard: { marginBottom: 16, borderRadius: 16 },
-  welcomeText: { color: 'rgba(255,255,255,0.8)', fontSize: 14 },
-  welcomeName: { color: 'white', fontSize: 24, fontWeight: 'bold', marginTop: 4 },
-  welcomeRole: { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 4 },
+  welcomeText: { color: 'white', opacity: 0.8, fontSize: 13 },
+  welcomeName: { color: 'white', fontSize: 22, fontWeight: 'bold' },
+  welcomeRole: { color: 'white', opacity: 0.7, fontSize: 11 },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 12 },
   statCard: { borderLeftWidth: 4, borderRadius: 12 },
-  statIcon: { fontSize: 28, marginBottom: 8 },
-  statValue: { fontSize: 28, fontWeight: 'bold' },
-  statTitle: { fontSize: 12, marginTop: 4 },
+  statValue: { fontSize: 24, fontWeight: 'bold' },
+  statTitle: { fontSize: 12 },
   card: { marginBottom: 12, borderRadius: 16 },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   sectionTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 16 },
   actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  actionButton: { padding: 16, borderRadius: 12, alignItems: 'center' },
-  actionIcon: { fontSize: 28, marginBottom: 8 },
-  actionLabel: { fontSize: 14, fontWeight: '600' },
+  actionButton: { padding: 10, borderRadius: 12, alignItems: 'center' },
+  actionLabel: { fontSize: 12, fontWeight: '600' },
   cardRowWrapper: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  triageItem: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 12, flex: 1 },
-  triageBadge: { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center', marginRight: 12 },
-  triageBadgeText: { color: 'white', fontSize: 12, fontWeight: 'bold' },
+  triageItem: { flexDirection: 'row', alignItems: 'center', padding: 10, borderRadius: 12, flex: 1, borderWidth: 1, borderColor: 'transparent' },
+  triageBadge: { width: 32, height: 32, borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginRight: 10 },
+  triageBadgeText: { color: 'white', fontSize: 10, fontWeight: 'bold' },
   triageInfo: { flex: 1 },
   triageComplaint: { fontSize: 14, fontWeight: '600' },
-  triageTime: { fontSize: 12, marginTop: 2 },
-  emptyText: { textAlign: 'center', fontSize: 14, padding: 20 },
+  triageTime: { fontSize: 11 },
   modalContainer: { margin: 20, borderRadius: 16, padding: 20, maxHeight: '80%' },
   modalScroll: { paddingBottom: 20 },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 20, paddingBottom: 16, borderBottomWidth: 1 },
+  modalHeader: { paddingBottom: 10, borderBottomWidth: 1, marginBottom: 20, borderColor: '#eee' },
+  modalTitle: { fontSize: 20, fontWeight: 'bold' },
+  vitalsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  vitalChip: { padding: 8, borderRadius: 8, minWidth: '30%', alignItems: 'center' },
   badgeLarge: { width: 60, height: 60, borderRadius: 30, justifyContent: 'center', alignItems: 'center', marginRight: 16 },
   badgeTextLarge: { color: 'white', fontSize: 24, fontWeight: 'bold' },
   modalDate: { fontSize: 16, fontWeight: 'bold' },
   modalBy: { fontSize: 12, marginTop: 4 },
   sectionHeader: { fontSize: 12, fontWeight: 'bold', marginTop: 16, marginBottom: 4, letterSpacing: 1 },
   bodyText: { fontSize: 15, lineHeight: 22, marginBottom: 12 },
-  vitalsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  vitalChip: { padding: 8, borderRadius: 8, minWidth: '30%', alignItems: 'center' },
   vitalLabel: { fontSize: 10, fontWeight: 'bold', textTransform: 'uppercase' },
   vitalValue: { fontSize: 16, fontWeight: 'bold', marginTop: 2 },
+  emptyText: { textAlign: 'center', fontSize: 14, padding: 20 },
 });

@@ -13,17 +13,14 @@ export default function LoginScreen({ navigation, onLoginSuccess }) {
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      alert('Please enter email and password');
+      alert('Please enter credentials');
       return;
     }
-
     setLoading(true);
     try {
-      // This calls the Supabase sign-in function
-      const user = await login(email.toLowerCase().trim(), password);
-      onLoginSuccess(user); // Takes you to Dashboard
+      const user = await login(email, password);
+      onLoginSuccess(user); 
     } catch (error) {
-      console.error(error);
       alert('Login Failed: ' + error.message);
     } finally {
       setLoading(false);
@@ -50,44 +47,16 @@ export default function LoginScreen({ navigation, onLoginSuccess }) {
 
       <Card style={[styles.card, { backgroundColor: theme.colors.card }]}>
         <Card.Content>
-          <TextInput
-            mode="outlined"
-            label="Email"
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            style={styles.input}
-            textColor={theme.colors.text}
-          />
-          <TextInput
-            mode="outlined"
-            label="Password"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!showPassword}
-            style={styles.input}
-            textColor={theme.colors.text}
-            right={<TextInput.Icon icon={showPassword ? "eye-off" : "eye"} onPress={() => setShowPassword(!showPassword)} />}
-          />
+          <TextInput mode="outlined" label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" style={styles.input} textColor={theme.colors.text} />
+          <TextInput mode="outlined" label="Password" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} style={styles.input} textColor={theme.colors.text} right={<TextInput.Icon icon={showPassword ? "eye-off" : "eye"} onPress={() => setShowPassword(!showPassword)} />} />
 
-          <Button 
-            mode="contained" 
-            onPress={handleLogin} 
-            loading={loading} 
-            style={[styles.loginBtn, { backgroundColor: theme.colors.primary }]}
-          >
-            Sign In
-          </Button>
-
-          <Button mode="text" onPress={() => navigation.navigate('Signup')} textColor={theme.colors.primary} style={{marginTop: 10}}>
-            Create New Account
-          </Button>
+          <Button mode="contained" onPress={handleLogin} loading={loading} style={[styles.loginBtn, { backgroundColor: theme.colors.primary }]}>Sign In</Button>
+          <View style={styles.signupRow}><Text style={{ color: theme.colors.textSecondary }}>New Facility? </Text><Button mode="text" onPress={() => navigation.navigate('Signup')} textColor={theme.colors.primary} compact>Register</Button></View>
         </Card.Content>
       </Card>
 
-      {/* Demo Section */}
       <View style={styles.demoSection}>
-        <Text style={[styles.demoTitle, { color: theme.colors.textSecondary }]}>QUICK DEMO LOGIN</Text>
+        <Text style={[styles.demoTitle, { color: theme.colors.textSecondary }]}>QUICK DEMO</Text>
         <View style={styles.demoRow}>
           <Button mode="outlined" compact onPress={() => fillDemo('admin')} textColor={theme.colors.primary} style={{borderColor: theme.colors.primary}}>Admin</Button>
           <Button mode="outlined" compact onPress={() => fillDemo('doctor')} textColor={theme.colors.primary} style={{borderColor: theme.colors.primary}}>Doctor</Button>
@@ -106,6 +75,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: 16, elevation: 4 },
   input: { marginBottom: 16 },
   loginBtn: { paddingVertical: 6 },
+  signupRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 12 },
   demoSection: { marginTop: 30, alignItems: 'center' },
   demoTitle: { fontSize: 12, fontWeight: 'bold', marginBottom: 10, letterSpacing: 1 },
   demoRow: { flexDirection: 'row', gap: 8 }

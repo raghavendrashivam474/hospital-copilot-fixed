@@ -16,13 +16,13 @@
       "supportsTablet": true
     },
     "android": {
-  "package": "com.raghu.swasthyasathi",
-  "versionCode": 1,
-  "adaptiveIcon": {
-    "foregroundImage": "./assets/adaptive-icon.png",
-    "backgroundColor": "#ffffff"
-  }
-},
+      "package": "com.raghu.swasthyasathi",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      }
+    },
     "web": {
       "favicon": "./assets/favicon.png"
     },
@@ -30,6 +30,12 @@
       "eas": {
         "projectId": "cba8b4d3-4630-4b00-99cd-4f76a54d94c4"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/cba8b4d3-4630-4b00-99cd-4f76a54d94c4"
     }
   }
 }

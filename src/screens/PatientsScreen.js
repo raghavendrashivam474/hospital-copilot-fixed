@@ -13,14 +13,22 @@ export default function PatientsScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    loadPatients();
-    const unsubscribe = navigation.addListener('focus', loadPatients);
+    // --- SAFETY GUARD ---
+    if (currentUser) {
+      loadPatients();
+    }
+    const unsubscribe = navigation.addListener('focus', () => {
+      if (currentUser) loadPatients();
+    });
     return unsubscribe;
   }, [navigation]);
 
   const loadPatients = async () => {
+    // Prevent crash if user is null
+    if (!currentUser || !currentUser.hospitalId) return;
+
     try {
-      const data = await getAllPatients(currentUser.id, currentUser.role);
+      const data = await getAllPatients(currentUser.id, currentUser.role, currentUser.hospitalId);
       setPatients(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error(err);
@@ -32,22 +40,34 @@ export default function PatientsScreen({ navigation }) {
 
   const handleSearch = async (query) => {
     setSearchQuery(query);
+    if (!currentUser) return;
+
     if (query.trim()) {
-      const results = await searchPatients(query, currentUser.id);
+      const results = await searchPatients(query, currentUser.id, currentUser.role, currentUser.hospitalId);
       setPatients(results);
     } else {
       loadPatients();
     }
   };
 
+  // --- LOADING RENDER ---
+  if (!currentUser) {
+    return (
+      <View style={[styles.mainContainer, { backgroundColor: theme.colors.background, justifyContent: 'center', alignItems: 'center' }]}>
+        <Text style={{ color: theme.colors.textSecondary }}>Authenticating...</Text>
+      </View>
+    );
+  }
+
   const getStatusColor = (status) => {
     const colors = { admitted: '#8b5cf6', outpatient: '#3b82f6', emergency: '#f59e0b', icu: '#ef4444', discharged: '#10b981' };
     return colors[status] || '#6b7280';
   };
 
-  const renderPatientItem = ({ item }) => (
+  const renderPatientItem = ({ item, index }) => (
     <TouchableOpacity 
-      onPress={() => navigation.navigate('PatientDetail', { patientId: item.id })} // <--- Restore Navigation
+      key={item.id || index}
+      onPress={() => navigation.navigate('PatientDetail', { patientId: item.id })} 
       activeOpacity={0.7}
       style={styles.cardWrapper}
     >
@@ -55,18 +75,12 @@ export default function PatientsScreen({ navigation }) {
         <Card.Content>
           <View style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.patientName, { color: theme.colors.text }]}>
-                {item.first_name} {item.last_name}
-              </Text>
+              <Text style={[styles.patientName, { color: theme.colors.text }]}>{item.first_name} {item.last_name}</Text>
               <Text style={[styles.mrn, { color: theme.colors.textSecondary }]}>{item.mrn}</Text>
             </View>
-            <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) }]}>
-              <Text style={styles.statusText}>{item.status ? item.status.toUpperCase() : 'UNKNOWN'}</Text>
-            </View>
+            <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) }]}><Text style={styles.statusText}>{item.status ? item.status.toUpperCase() : 'UNKNOWN'}</Text></View>
           </View>
-          <Text style={{ color: theme.colors.primary, fontSize: 13, marginTop: 8, fontWeight: '500' }}>
-            Open Case File →
-          </Text>
+          <Text style={{ color: theme.colors.primary, fontSize: 13, marginTop: 8, fontWeight: '500' }}>Open Case File →</Text>
         </Card.Content>
       </Card>
     </TouchableOpacity>
@@ -76,11 +90,13 @@ export default function PatientsScreen({ navigation }) {
     <View style={[styles.mainContainer, { backgroundColor: theme.colors.background }]}>
       <View style={[styles.header, { backgroundColor: theme.colors.card, borderBottomColor: theme.colors.border }]}>
         <Searchbar
-          placeholder="Search name or MRN..."
+          placeholder="Search..."
           onChangeText={handleSearch}
           value={searchQuery}
           style={[styles.searchbar, { backgroundColor: theme.colors.inputBg }]}
           inputStyle={{ color: theme.colors.text }}
+          placeholderTextColor={theme.colors.textSecondary}
+          iconColor={theme.colors.textSecondary}
           elevation={0}
         />
         <Button
@@ -91,15 +107,13 @@ export default function PatientsScreen({ navigation }) {
         >
           Add New Patient
         </Button>
-        <Text style={[styles.countText, { color: theme.colors.textSecondary }]}>
-          📋 {patients.length} Total patients found
-        </Text>
+        <Text style={[styles.countText, { color: theme.colors.textSecondary }]}>📋 {patients.length} Total patients in {currentUser.hospitalId}</Text>
       </View>
 
       {Platform.OS === 'web' ? (
         <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
           {patients.length === 0 ? (
-            <Text style={styles.emptyText}>No patients found</Text>
+            <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>No patients found</Text>
           ) : (
             patients.map((item, index) => renderPatientItem({ item, index }))
           )}
@@ -109,11 +123,11 @@ export default function PatientsScreen({ navigation }) {
         <FlatList
           data={patients}
           renderItem={renderPatientItem}
-          keyExtractor={(item) => item.id.toString()}
+          keyExtractor={(item, index) => (item.id || index).toString()}
           contentContainerStyle={styles.listContent}
           refreshing={refreshing}
           onRefresh={loadPatients}
-          ListEmptyComponent={<Text style={styles.emptyText}>No patients found.</Text>}
+          ListEmptyComponent={<Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>No patients found.</Text>}
         />
       )}
     </View>
@@ -133,5 +147,5 @@ const styles = StyleSheet.create({
   mrn: { fontSize: 12, marginTop: 2 },
   statusBadge: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, minWidth: 90, alignItems: 'center' },
   statusText: { color: 'white', fontSize: 11, fontWeight: 'bold' },
-  emptyText: { textAlign: 'center', marginTop: 40, opacity: 0.5 }
+  emptyText: { textAlign: 'center', marginTop: 40, fontSize: 16, opacity: 0.5 }
 });
